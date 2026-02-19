@@ -3,140 +3,165 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>opendeta | Turbo Share</title>
+    <title>opendeta | Turbo Share V3</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.4.7/peerjs.min.js"></script>
     <style>
-        body { background-color: #0d1117; color: #c9d1d9; }
-        .glass { background: #161b22; border: 1px solid #30363d; border-radius: 20px; }
-        .progress-bg { background: #30363d; height: 10px; border-radius: 5px; overflow: hidden; }
-        .progress-fill { background: #238636; height: 100%; width: 0%; transition: width 0.1s; }
+        body { background-color: #0d1117; color: #c9d1d9; font-family: sans-serif; }
+        .glass { background: #161b22; border: 1px solid #30363d; border-radius: 15px; }
+        .progress-bg { background: #0d1117; height: 6px; border-radius: 3px; margin-top: 8px; }
+        .progress-fill { background: #238636; height: 100%; width: 0%; transition: width 0.2s; border-radius: 3px; }
+        .file-list-container { max-height: 300px; overflow-y: auto; }
     </style>
 </head>
-<body class="p-6 max-w-2xl mx-auto min-h-screen flex flex-col">
+<body class="p-4 max-w-xl mx-auto min-h-screen flex flex-col">
 
-    <h1 class="text-3xl font-black text-[#2ea043] mb-8 italic text-center">TURBO SHARE P2P</h1>
+    <h1 class="text-2xl font-black text-[#2ea043] mb-6 italic text-center uppercase tracking-widest">Turbo Share V3</h1>
 
-    <div id="setup" class="glass p-8 mb-6">
-        <input type="text" id="myId" class="w-full bg-[#0d1117] border border-[#30363d] p-4 rounded-xl mb-4 outline-none focus:border-[#2ea043]" placeholder="আপনার আইডি দিন">
-        <button onclick="initPeer()" class="w-full bg-[#238636] py-4 rounded-xl font-bold text-white hover:bg-[#2ea043]">অনলাইন হোন</button>
+    <div id="setup" class="glass p-6 mb-4">
+        <input type="text" id="myId" class="w-full bg-[#0d1117] border border-[#30363d] p-3 rounded-xl mb-3 outline-none focus:border-[#2ea043]" placeholder="আপনার আইডি (যেমন: 017...)">
+        <button onclick="initPeer()" class="w-full bg-[#238636] py-3 rounded-xl font-bold hover:bg-[#2ea043] transition">Online হোন</button>
     </div>
 
-    <div id="transferUI" class="hidden space-y-6">
-        <div class="glass p-6">
-            <input type="text" id="targetId" class="w-full bg-[#0d1117] border border-[#30363d] p-3 rounded-xl mb-4 outline-none focus:border-blue-500" placeholder="প্রাপকের আইডি">
+    <div id="transferUI" class="hidden space-y-4">
+        <div class="glass p-5">
+            <input type="text" id="targetId" class="w-full bg-[#0d1117] border border-[#30363d] p-3 rounded-xl mb-4 outline-none focus:border-blue-500 text-sm" placeholder="প্রাপকের আইডি লিখুন">
             
-            <div class="border-2 border-dashed border-[#30363d] p-8 rounded-xl text-center">
+            <div class="border-2 border-dashed border-[#30363d] p-6 rounded-xl text-center bg-[#0d1117]">
                 <input type="file" id="fileInput" class="hidden" multiple onchange="updateFileCount()">
-                <button onclick="document.getElementById('fileInput').click()" class="bg-gray-800 px-6 py-2 rounded-lg mb-2">ফাইল সিলেক্ট করুন</button>
-                <p id="fileCount" class="text-sm text-gray-500 italic">Selected File: 0</p>
+                <button onclick="document.getElementById('fileInput').click()" class="bg-gray-800 px-5 py-2 rounded-lg text-sm mb-2 hover:bg-gray-700">ফাইল সিলেক্ট করুন (একাধিক)</button>
+                <p id="fileCount" class="text-xs text-gray-500 italic">Selected File: 0</p>
             </div>
             
-            <button onclick="sendFiles()" class="w-full mt-4 bg-blue-600 py-4 rounded-xl font-bold hover:bg-blue-500">ফাইল পাঠান (Fast Send)</button>
+            <button onclick="sendFiles()" class="w-full mt-4 bg-blue-600 py-3 rounded-xl font-bold hover:bg-blue-500 shadow-lg transition">ফাইল পাঠান ⚡</button>
         </div>
 
-        <div id="progressList" class="space-y-4"></div>
-
-        <div id="downloadArea" class="fixed bottom-4 left-4 right-4 max-w-2xl mx-auto space-y-2"></div>
+        <div id="fileStatusContainer" class="glass p-4 hidden">
+            <h3 class="text-xs font-bold mb-3 text-gray-400 uppercase">ফাইল লিস্ট ও প্রগ্রেস:</h3>
+            <div id="progressList" class="file-list-container space-y-3">
+                </div>
+        </div>
     </div>
 
     <script>
         let peer = null;
-        let connections = {};
+        const CHUNK_SIZE = 16384; // ১৬ কেবি চাঙ্ক (APK দ্রুত পাঠানোর জন্য)
 
         function initPeer() {
             const id = document.getElementById('myId').value;
             if(!id) return alert("আইডি দিন!");
             peer = new Peer(id);
-            peer.on('open', (myId) => {
+            peer.on('open', () => {
                 document.getElementById('setup').classList.add('hidden');
                 document.getElementById('transferUI').classList.remove('hidden');
             });
-            peer.on('connection', (conn) => {
-                handleConnection(conn);
-            });
+            peer.on('connection', handleIncomingConnection);
         }
 
         function updateFileCount() {
-            const count = document.getElementById('fileInput').files.length;
-            document.getElementById('fileCount').innerText = `Selected File: ${count}`;
+            const files = document.getElementById('fileInput').files;
+            document.getElementById('fileCount').innerText = `Selected File: ${files.length}`;
+            if(files.length > 0) document.getElementById('fileStatusContainer').classList.remove('hidden');
         }
 
-        function sendFiles() {
+        async function sendFiles() {
             const target = document.getElementById('targetId').value;
             const files = document.getElementById('fileInput').files;
             if(!target || files.length === 0) return alert("আইডি এবং ফাইল দিন!");
 
-            const conn = peer.connect(target);
-            conn.on('open', () => {
-                Array.from(files).forEach(file => {
-                    const rowId = 'prog-' + Math.random().toString(36).substr(2, 9);
-                    createProgressRow(file.name, rowId, 'Sending');
+            const conn = peer.connect(target, { reliable: true });
+            conn.on('open', async () => {
+                for (let file of files) {
+                    const rowId = 'f-' + Math.random().toString(36).substr(2, 5);
+                    addFileRow(file.name, rowId, 'Sending');
                     
-                    // ফাইল রিডার দিয়ে ডাটা চ্যাঙ্কিং
-                    const reader = new FileReader();
-                    reader.onload = (e) => {
-                        conn.send({
-                            fileName: file.name,
-                            fileData: e.target.result,
-                            fileType: file.type,
-                            rowId: rowId
-                        });
-                        // প্রেরকের প্রগ্রেস সিমুলেশন (P2P তে ডাটা বাফারে যাওয়ার সাথে সাথে ১০০% দেখানো হয়)
-                        document.getElementById(rowId).style.width = '100%';
-                    };
-                    reader.readAsArrayBuffer(file);
-                });
-            });
-        }
-
-        function handleConnection(conn) {
-            conn.on('data', (data) => {
-                const rowId = data.rowId;
-                
-                // রিসিভারের প্রগ্রেস বার (ডাটা রিসিভ হওয়া শুরু হলে)
-                if(!document.getElementById(rowId + '_ui')) {
-                    createProgressRow(data.fileName, rowId, 'Receiving');
+                    await sendFileInChunks(conn, file, rowId);
                 }
-                
-                // সিমুলেটেড রিসিভ প্রগ্রেস (বড় ফাইলের জন্য)
-                setTimeout(() => {
-                    document.getElementById(rowId).style.width = '100%';
-                    addDownloadBtn(data.fileName, data.fileData, data.fileType);
-                }, 500);
             });
         }
 
-        function createProgressRow(name, id, status) {
-            const list = document.getElementById('progressList');
-            const html = `
-                <div id="${id}_ui" class="glass p-4">
-                    <div class="flex justify-between text-xs mb-2">
-                        <span>${name}</span>
-                        <span class="text-[#2ea043]">${status}...</span>
-                    </div>
-                    <div class="progress-bg">
-                        <div id="${id}" class="progress-fill" style="width: 0%"></div>
-                    </div>
-                </div>`;
-            list.insertAdjacentHTML('afterbegin', html);
+        function sendFileInChunks(conn, file, rowId) {
+            return new Promise((resolve) => {
+                const reader = new FileReader();
+                let offset = 0;
+
+                reader.onload = (e) => {
+                    conn.send({
+                        type: 'chunk',
+                        fileName: file.name,
+                        fileType: file.type,
+                        fileData: e.target.result,
+                        offset: offset,
+                        totalSize: file.size,
+                        rowId: rowId
+                    });
+                    
+                    offset += e.target.result.byteLength;
+                    const percent = Math.floor((offset / file.size) * 100);
+                    document.getElementById(rowId).style.width = percent + '%';
+
+                    if (offset < file.size) {
+                        readNextChunk();
+                    } else {
+                        resolve();
+                    }
+                };
+
+                function readNextChunk() {
+                    const slice = file.slice(offset, offset + CHUNK_SIZE);
+                    reader.readAsArrayBuffer(slice);
+                }
+                readNextChunk();
+            });
         }
 
-        function addDownloadBtn(name, data, type) {
-            const area = document.getElementById('downloadArea');
-            const blob = new Blob([data], {type: type});
-            const url = URL.createObjectURL(blob);
-            
-            const div = document.createElement('div');
-            div.className = "glass p-4 flex justify-between items-center shadow-2xl border-l-4 border-green-500 animate-bounce";
-            div.innerHTML = `
-                <span class="text-sm truncate mr-4">${name}</span>
-                <a href="${url}" download="${name}" class="bg-green-600 px-4 py-2 rounded text-xs font-bold">Download</a>
+        let receivedChunks = {};
+
+        function handleIncomingConnection(conn) {
+            document.getElementById('fileStatusContainer').classList.remove('hidden');
+            conn.on('data', (data) => {
+                if (data.type === 'chunk') {
+                    if (!receivedChunks[data.rowId]) {
+                        receivedChunks[data.rowId] = [];
+                        addFileRow(data.fileName, data.rowId, 'Receiving');
+                    }
+                    
+                    receivedChunks[data.rowId].push(data.fileData);
+                    const currentReceived = receivedChunks[data.rowId].length * CHUNK_SIZE;
+                    const percent = Math.min(Math.floor((currentReceived / data.totalSize) * 100), 100);
+                    document.getElementById(data.rowId).style.width = percent + '%';
+
+                    if (percent >= 100) {
+                        const fullBlob = new Blob(receivedChunks[data.rowId], { type: data.fileType });
+                        const url = URL.createObjectURL(fullBlob);
+                        showDownloadBtn(data.rowId, url, data.fileName);
+                        delete receivedChunks[data.rowId];
+                    }
+                }
+            });
+        }
+
+        function addFileRow(name, id, status) {
+            const list = document.getElementById('progressList');
+            const row = document.createElement('div');
+            row.id = id + '_container';
+            row.className = "p-3 bg-[#0d1117] border border-[#30363d] rounded-lg";
+            row.innerHTML = `
+                <div class="flex justify-between items-center text-[11px] mb-1">
+                    <span class="truncate w-32 font-mono">${name}</span>
+                    <span id="${id}_status" class="text-[#2ea043]">${status}</span>
+                </div>
+                <div class="progress-bg"><div id="${id}" class="progress-fill"></div></div>
+                <div id="${id}_action" class="mt-2 hidden"></div>
             `;
-            area.appendChild(div);
-            
-            // ৫ সেকেন্ড পর বাউন্স বন্ধ হবে
-            setTimeout(() => div.classList.remove('animate-bounce'), 5000);
+            list.prepend(row);
+        }
+
+        function showDownloadBtn(id, url, fileName) {
+            document.getElementById(id + '_status').innerText = 'Completed';
+            const actionDiv = document.getElementById(id + '_action');
+            actionDiv.classList.remove('hidden');
+            actionDiv.innerHTML = `<a href="${url}" download="${fileName}" class="block text-center bg-blue-600 text-[10px] py-1 rounded font-bold uppercase tracking-tighter">Download File</a>`;
         }
     </script>
 </body>
