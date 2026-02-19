@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>opendeta | Turbo Share</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.4.7/peerjs.min.js"></script>
+    <style>
+        body { background-color: #0d1117; color: #c9d1d9; }
+        .glass { background: #161b22; border: 1px solid #30363d; border-radius: 20px; }
+        .progress-bg { background: #30363d; height: 10px; border-radius: 5px; overflow: hidden; }
+        .progress-fill { background: #238636; height: 100%; width: 0%; transition: width 0.1s; }
+    </style>
+</head>
+<body class="p-6 max-w-2xl mx-auto min-h-screen flex flex-col">
+
+    <h1 class="text-3xl font-black text-[#2ea043] mb-8 italic text-center">TURBO SHARE P2P</h1>
+
+    <div id="setup" class="glass p-8 mb-6">
+        <input type="text" id="myId" class="w-full bg-[#0d1117] border border-[#30363d] p-4 rounded-xl mb-4 outline-none focus:border-[#2ea043]" placeholder="আপনার আইডি দিন">
+        <button onclick="initPeer()" class="w-full bg-[#238636] py-4 rounded-xl font-bold text-white hover:bg-[#2ea043]">অনলাইন হোন</button>
+    </div>
+
+    <div id="transferUI" class="hidden space-y-6">
+        <div class="glass p-6">
+            <input type="text" id="targetId" class="w-full bg-[#0d1117] border border-[#30363d] p-3 rounded-xl mb-4 outline-none focus:border-blue-500" placeholder="প্রাপকের আইডি">
+            
+            <div class="border-2 border-dashed border-[#30363d] p-8 rounded-xl text-center">
+                <input type="file" id="fileInput" class="hidden" multiple onchange="updateFileCount()">
+                <button onclick="document.getElementById('fileInput').click()" class="bg-gray-800 px-6 py-2 rounded-lg mb-2">ফাইল সিলেক্ট করুন</button>
+                <p id="fileCount" class="text-sm text-gray-500 italic">Selected File: 0</p>
+            </div>
+            
+            <button onclick="sendFiles()" class="w-full mt-4 bg-blue-600 py-4 rounded-xl font-bold hover:bg-blue-500">ফাইল পাঠান (Fast Send)</button>
+        </div>
+
+        <div id="progressList" class="space-y-4"></div>
+
+        <div id="downloadArea" class="fixed bottom-4 left-4 right-4 max-w-2xl mx-auto space-y-2"></div>
+    </div>
+
+    <script>
+        let peer = null;
+        let connections = {};
+
+        function initPeer() {
+            const id = document.getElementById('myId').value;
+            if(!id) return alert("আইডি দিন!");
+            peer = new Peer(id);
+            peer.on('open', (myId) => {
+                document.getElementById('setup').classList.add('hidden');
+                document.getElementById('transferUI').classList.remove('hidden');
+            });
+            peer.on('connection', (conn) => {
+                handleConnection(conn);
+            });
+        }
+
+        function updateFileCount() {
+            const count = document.getElementById('fileInput').files.length;
+            document.getElementById('fileCount').innerText = `Selected File: ${count}`;
+        }
+
+        function sendFiles() {
+            const target = document.getElementById('targetId').value;
+            const files = document.getElementById('fileInput').files;
+            if(!target || files.length === 0) return alert("আইডি এবং ফাইল দিন!");
+
+            const conn = peer.connect(target);
+            conn.on('open', () => {
+                Array.from(files).forEach(file => {
+                    const rowId = 'prog-' + Math.random().toString(36).substr(2, 9);
+                    createProgressRow(file.name, rowId, 'Sending');
+                    
+                    // ফাইল রিডার দিয়ে ডাটা চ্যাঙ্কিং
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        conn.send({
+                            fileName: file.name,
+                            fileData: e.target.result,
+                            fileType: file.type,
+                            rowId: rowId
+                        });
+                        // প্রেরকের প্রগ্রেস সিমুলেশন (P2P তে ডাটা বাফারে যাওয়ার সাথে সাথে ১০০% দেখানো হয়)
+                        document.getElementById(rowId).style.width = '100%';
+                    };
+                    reader.readAsArrayBuffer(file);
+                });
+            });
+        }
+
+        function handleConnection(conn) {
+            conn.on('data', (data) => {
+                const rowId = data.rowId;
+                
+                // রিসিভারের প্রগ্রেস বার (ডাটা রিসিভ হওয়া শুরু হলে)
+                if(!document.getElementById(rowId + '_ui')) {
+                    createProgressRow(data.fileName, rowId, 'Receiving');
+                }
+                
+                // সিমুলেটেড রিসিভ প্রগ্রেস (বড় ফাইলের জন্য)
+                setTimeout(() => {
+                    document.getElementById(rowId).style.width = '100%';
+                    addDownloadBtn(data.fileName, data.fileData, data.fileType);
+                }, 500);
+            });
+        }
+
+        function createProgressRow(name, id, status) {
+            const list = document.getElementById('progressList');
+            const html = `
+                <div id="${id}_ui" class="glass p-4">
+                    <div class="flex justify-between text-xs mb-2">
+                        <span>${name}</span>
+                        <span class="text-[#2ea043]">${status}...</span>
+                    </div>
+                    <div class="progress-bg">
+                        <div id="${id}" class="progress-fill" style="width: 0%"></div>
+                    </div>
+                </div>`;
+            list.insertAdjacentHTML('afterbegin', html);
+        }
+
+        function addDownloadBtn(name, data, type) {
+            const area = document.getElementById('downloadArea');
+            const blob = new Blob([data], {type: type});
+            const url = URL.createObjectURL(blob);
+            
+            const div = document.createElement('div');
+            div.className = "glass p-4 flex justify-between items-center shadow-2xl border-l-4 border-green-500 animate-bounce";
+            div.innerHTML = `
+                <span class="text-sm truncate mr-4">${name}</span>
+                <a href="${url}" download="${name}" class="bg-green-600 px-4 py-2 rounded text-xs font-bold">Download</a>
+            `;
+            area.appendChild(div);
+            
+            // ৫ সেকেন্ড পর বাউন্স বন্ধ হবে
+            setTimeout(() => div.classList.remove('animate-bounce'), 5000);
+        }
+    </script>
+</body>
+</html>
